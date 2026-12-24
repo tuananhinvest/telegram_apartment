@@ -1,0 +1,18 @@
+{
+    "dependencies": {
+        "@inquirer/prompts": "^7.10.1",
+        "dotenv": "^18.0.10",
+        "teleproto": "^1.237.0"
+    },
+    "scripts": {
+        "start": "node relay-messages.js",
+        "chats": "node relay-messages.js --chats",
+        "test": "node --test",
+        "topics": "node relay-messages.js --topics"
+    },
+    "name": "telegram-apartment",
+    "devDependencies": {
+        "prettier": "^3.10.3"
+    },
+    "private": true
+}

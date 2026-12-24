@@ -1,0 +1,17 @@
+[
+    {
+        "name": "1 phòng ngủ",
+        "enabled": true,
+        "sources": [
+            { "chatId": "-1001111111111", "topicId": 156 },
+            { "chatId": "-1002222222222", "topicId": 36 }
+        ],
+        "targets": [{ "chatId": "-1003333333333", "topicId": 100 }]
+    },
+    {
+        "name": "2 phòng ngủ",
+        "enabled": true,
+        "sources": [{ "chatId": "-1001111111111", "topicId": 189 }],
+        "targets": [{ "chatId": "-1003333333333", "topicId": 200 }]
+    }
+]
