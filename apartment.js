@@ -1,3 +1,4 @@
+const { record } = require('./logger')
 const { Api } = require('teleproto')
 const { isVisual } = require('./media')
 
@@ -172,6 +173,7 @@ async function prepare(batch, opts, ai = extract) {
         throw Error('Loại tin không hỗ trợ')
     const source = sourceData(batch)
     if (!source.text) return null
+    record('OPENAI', 'status=start model=' + opts.model)
     const data = await ai(source.text, opts)
     return { ...formatListing(data, source, opts), visual }
 }

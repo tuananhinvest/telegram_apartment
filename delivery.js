@@ -1,3 +1,4 @@
+const { record, reason } = require('./logger')
 const { settings, prepare } = require('./apartment')
 const { setTimeout: sleep } = require('node:timers/promises')
 const { helpers } = require('teleproto')
@@ -6,12 +7,22 @@ const { withDelivery } = require('./telegram')
 const { compileRoutes, destinations } = require('./topics')
 
 function readConfig(env, fileRules) {
-    const routes = compileRoutes(
+    const rules =
         fileRules ??
-            (env.TG_ROUTES?.trim()
-                ? JSON.parse(env.TG_ROUTES)
-                : [{ sources: env.TG_SOURCES, targets: env.TG_TARGETS?.trim() || env.TG_TARGET }]),
-    )
+        (env.TG_ROUTES?.trim()
+            ? JSON.parse(env.TG_ROUTES)
+            : [{ sources: env.TG_SOURCES, targets: env.TG_TARGETS?.trim() || env.TG_TARGET }])
+
+    const routes = compileRoutes(rules)
+    const names = new Map()
+    for (const rule of rules) {
+        if (rule.enabled === false) continue
+        for (const key of compileRoutes([rule]).keys()) {
+            const list = names.get(key) || []
+            list.push(String(rule.name || key))
+            names.set(key, list)
+        }
+    }
 
     function number(key, fallback, min, max) {
         const n = Number(env[key] ?? fallback)
@@ -26,6 +37,7 @@ function readConfig(env, fileRules) {
 
     return {
         routes,
+        names,
         apartment: settings(env),
         mode,
         mediaMode,
@@ -45,12 +57,33 @@ function waitSeconds(err) {
 async function deliver(client, peers, batch, config) {
     const source = String(batch[0].chatId)
     const targets = destinations(config.routes, batch)
-    if (!targets.length) return
-    const label = source + ' [' + batch.map((m) => m.id).join(',') + ']'
+    if (!targets.length) return record('SKIPPED', 'reason=NO_MATCHING_ROUTE')
+    record('ROUTED', 'targets=' + targets.join(','))
+    if (
+        config.protectedChats?.has(source) ||
+        batch.some((m) => m.chat?.noforwards || m.noforwards || m.media?.ttlSeconds)
+    )
+        return record('SKIPPED', 'reason=PROTECTED_CONTENT')
     config.blockedUntil ??= 0
 
-    const listing = config.apartment ? await prepare(batch, config.apartment) : null
-    if (config.apartment && !listing) return
+    let listing = null
+    if (config.apartment) {
+        try {
+            listing = await prepare(batch, config.apartment)
+        } catch (err) {
+            const why = reason(err)
+            const rejected = /^(Nghi|Sai|Không xác định|Thiếu|Nội dung|Loại tin)/.test(why)
+            return record(rejected ? 'SKIPPED' : 'ERROR', 'stage=apartment reason=' + why)
+        }
+        if (!listing)
+            return record(
+                'SKIPPED',
+                batch.some((m) => m.message?.trim())
+                    ? 'reason=NO_USABLE_TEXT'
+                    : 'reason=NO_CAPTION',
+            )
+        record('OPENAI', 'status=validated')
+    }
 
     return withDelivery(
         client,
@@ -70,7 +103,7 @@ async function deliver(client, peers, batch, config) {
                     try {
                         if (!peer) throw Error('Không tìm thấy đích')
                         await send(peer, randomIds, topic ? Number(topic) : undefined)
-                        console.log('Đã gửi', label, '→', id)
+                        record('SENT', 'dst=' + id + ' attempt=' + (attempt + 1))
                         return
                     } catch (err) {
                         const seconds = waitSeconds(err)
@@ -88,7 +121,17 @@ async function deliver(client, peers, batch, config) {
                         if (!temporary || attempt >= config.retries) throw err
 
                         const delay = seconds * 1000 || Math.min(30000, 1000 * 2 ** attempt)
-                        console.warn('Thử lại', id, 'sau', delay, 'ms')
+                        record(
+                            'RETRY',
+                            'dst=' +
+                                id +
+                                ' retry=' +
+                                (attempt + 1) +
+                                ' wait_ms=' +
+                                delay +
+                                ' reason=' +
+                                reason(err),
+                        )
                         if (!seconds) await sleep(delay)
                     }
                 }
@@ -100,12 +143,9 @@ async function deliver(client, peers, batch, config) {
                 const results = await Promise.allSettled(group.map(sendTo))
                 results.forEach((result, j) => {
                     if (result.status === 'rejected')
-                        console.error(
-                            'Gửi lỗi',
-                            label,
-                            '→',
-                            group[j],
-                            result.reason.errorMessage || result.reason.message,
+                        record(
+                            'ERROR',
+                            'stage=send dst=' + group[j] + ' reason=' + reason(result.reason),
                         )
                 })
             }

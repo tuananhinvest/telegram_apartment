@@ -39,9 +39,12 @@ function listenMessages(client, sources, handle, delay = 1500) {
     let queue = Promise.resolve()
 
     function enqueue(batch) {
+        const queuedAt = Date.now()
         queue = queue
-            .then(() => handle(batch))
-            .catch((err) => console.error('Gửi lỗi', batch[0].id, err.errorMessage || err.message))
+            .then(() => handle(batch, queuedAt))
+            .catch((err) =>
+                console.error('[ERROR] queue', batch[0].id, require('./logger').reason(err)),
+            )
     }
 
     function receive({ message: m }) {

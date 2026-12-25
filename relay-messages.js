@@ -5,12 +5,15 @@ const { readConfig, deliver } = require('./delivery')
 
 const { readRoutes, listTopics, validateTopics } = require('./topics')
 
+const { trace, write, diagnostics } = require('./logger')
+
 async function main() {
     const { TG_API_ID, TG_API_HASH } = process.env
     const showTopics = process.argv.includes('--topics')
     const list = showTopics || process.argv.includes('--chats')
     const config = list ? null : readConfig(process.env, readRoutes())
 
+    if (!list) diagnostics(config)
     const client = await connectTelegram(TG_API_ID, TG_API_HASH)
     let stop
 
@@ -60,16 +63,24 @@ async function main() {
             if (!peers.get(id))
                 throw Error('Không tìm thấy nhóm/kênh ' + id + '. Chạy npm run chats')
 
-        stop = listenMessages(client, ids, async (batch) => {
-            const source = String(batch[0].chatId)
+        config.forums = forums
+        config.protectedChats = protectedChats
+        stop = listenMessages(client, ids, (batch, queuedAt) =>
+            trace(batch, config, () => deliver(client, peers, batch, config), queuedAt),
+        )
 
-            if (protectedChats.has(source) || batch.some((m) => m.chat?.noforwards))
-                throw Error('Nguồn được bảo vệ')
-
-            await deliver(client, peers, batch, config)
-        })
-
-        console.log('Đang nghe', config.routes)
+        for (const [key, targets] of config.routes) {
+            write(
+                'ROUTE',
+                'src=' +
+                    key +
+                    ' route=' +
+                    config.names.get(key).join(' + ') +
+                    ' targets=' +
+                    [...targets].join(','),
+            )
+        }
+        write('READY', 'sources=' + config.routes.size + ' ai=' + Boolean(config.apartment))
 
         await new Promise((resolve) => {
             process.once('SIGINT', resolve)

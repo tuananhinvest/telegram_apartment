@@ -1,3 +1,4 @@
+const { record } = require('./logger')
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { Api, client, utils } = require('teleproto')
@@ -41,14 +42,27 @@ async function withDownloads(connection, messages, run, root = path.join(__dirna
     const folder = await fs.mkdtemp(path.join(root, 'relay-'))
 
     try {
+        record('MEDIA', 'download=start count=' + messages.length)
         const files = []
         for (const [index, message] of messages.entries()) {
-            files.push(await downloadMedia(connection, message, folder, index))
+            try {
+                files.push(await downloadMedia(connection, message, folder, index))
+            } catch (err) {
+                err.relayStage = 'download media_id=' + message.id
+                throw err
+            }
         }
 
+        record('MEDIA', 'download=complete count=' + files.length)
         return await run(files)
     } finally {
-        await fs.rm(folder, { recursive: true, force: true, maxRetries: 3 })
+        try {
+            await fs.rm(folder, { recursive: true, force: true, maxRetries: 3 })
+            record('CLEANUP', 'status=complete')
+        } catch (err) {
+            err.relayStage = 'cleanup'
+            throw err
+        }
     }
 }
 
